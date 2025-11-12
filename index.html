@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRIMEPAX — Sponsor Manager</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    /* small overrides for admin page */
+    .admin-wrap { max-width: 900px; margin: 28px auto; padding: 20px; }
+    .admin-wrap h1 { font-size: 22px; margin-bottom: 12px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display:block; font-weight:700; margin-bottom:6px; }
+    .sponsor-list { margin-top: 18px; display:flex; flex-direction:column; gap:8px; }
+    .sponsor-item { display:flex; gap:12px; align-items:center; padding:8px; border:1px solid #eee; border-radius:8px; }
+    .sponsor-thumb { width:84px; height:54px; object-fit:cover; border-radius:6px; background:#f5f5f5 }
+    .small-note { font-size:13px; color:#666; margin-top:6px }
+    .btn-row { display:flex; gap:8px; margin-top:8px }
+  </style>
+</head>
+<body>
+  <div class="admin-wrap">
+    <h1>Sponsor Manager</h1>
+
+    <p class="small-note">Add sponsors (image or video). Paste your Google Apps Script Web App URL below, then add sponsors. They will be saved directly to the 'sponsor' sheet in your Google Spreadsheet.</p>
+
+    <div class="form-group">
+      <label for="backendEndpoint">Backend endpoint (required)</label>
+      <input id="backendEndpoint" placeholder="https://script.google.com/macros/s/XXXXX/exec" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      <p style="font-size:12px;color:#888;margin-top:4px">Your Google Apps Script Web App deployment URL</p>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sHeading">Heading sentence</label>
+        <input id="sHeading" placeholder="Featured Sponsors heading (optional)" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      </div>
+      <div class="form-group">
+        <label for="sTitle">Sponsor title</label>
+        <input id="sTitle" placeholder="Sponsor name / title" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sMedia">Media URL</label>
+        <input id="sMedia" placeholder="https://... (image or mp4)" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      </div>
+      <div class="form-group">
+        <label for="sType">Media type</label>
+        <select id="sType" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+          <option value="auto">Auto detect (url)</option>
+          <option value="image">Image</option>
+          <option value="video">Video</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sLink">Visit link (optional)</label>
+        <input id="sLink" placeholder="https://your-site.com/partner" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      </div>
+      <div class="form-group">
+        <label for="sDuration">Image duration (seconds)</label>
+        <input id="sDuration" type="number" value="6" min="1" style="width:100%; padding:10px; border-radius:6px; border:1px solid #ddd">
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button id="addSponsorBtn" class="cta-btn">Add Sponsor to Google Sheet</button>
+      <button id="clearLocalBtn" class="cta-btn" style="background:#e74c3c;color:#fff;border:none">Clear endpoint</button>
+    </div>
+
+    <div class="sponsor-list" id="sponsorList"></div>
+
+    <p class="small-note" style="margin-top:16px">After adding sponsors they will appear on the main site. Videos autoplay muted by default (users can unmute with the control button). Videos advance to next slide when ended; images display for the duration set above (default 6 seconds).</p>
+  </div>
+
+  <script>
+    // Sponsor admin script: saves to Google Sheets via Web App endpoint
+    const listEl = document.getElementById('sponsorList');
+    const addBtn = document.getElementById('addSponsorBtn');
+    const saveBackendBtn = document.getElementById('saveToBackendBtn');
+    const clearLocalBtn = document.getElementById('clearLocalBtn');
+
+    // Default Google Apps Script Web App URL
+    const defaultEndpoint = 'https://script.google.com/macros/s/AKfycbx_-Nuq28j5nDzZRF1U1Uc6igQQQeB-APrfTZr-JXdZrXu1ZiDC_JJ8j8xioapxFh_c/exec';
+    
+    // Load backend endpoint from localStorage (persist across sessions)
+    const savedEndpoint = localStorage.getItem('primepax_sponsor_endpoint') || defaultEndpoint;
+    if (savedEndpoint) {
+      document.getElementById('backendEndpoint').value = savedEndpoint;
+    }
+
+    // Save endpoint on change
+    document.getElementById('backendEndpoint').addEventListener('change', (e) => {
+      localStorage.setItem('primepax_sponsor_endpoint', e.target.value.trim());
+    });
+
+    async function loadSponsorsFromBackend() {
+      const endpoint = document.getElementById('backendEndpoint').value.trim();
+      if (!endpoint) return [];
+      
+      try {
+        const url = endpoint + '?source=sponsors';
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.data)) {
+          return data.data;
+        }
+      } catch (e) {
+        console.warn('Could not load sponsors from backend:', e);
+      }
+      return [];
+    }
+
+    async function renderList() {
+      const endpoint = document.getElementById('backendEndpoint').value.trim();
+      let items = [];
+      
+      if (endpoint) {
+        items = await loadSponsorsFromBackend();
+      }
+      
+      listEl.innerHTML = '';
+      if (items.length === 0) {
+        listEl.innerHTML = '<p style="text-align:center;color:#999;padding:20px">No sponsors found. Add one using the form above.</p>';
+        return;
+      }
+      
+      items.forEach((s, i) => {
+        const it = document.createElement('div');
+        it.className = 'sponsor-item';
+        it.innerHTML = `
+          <img class="sponsor-thumb" src="${s.media}" alt="${s.title || 'Sponsor'}" onerror="this.src='https://via.placeholder.com/84x54?text=Media'">
+          <div style="flex:1">
+            <div style="font-weight:700">${s.title || 'Untitled'}</div>
+            <div style="font-size:13px;color:#666">${s.heading || ''}</div>
+            <div style="font-size:12px;color:#999;margin-top:4px">Type: ${s.type || 'image'} | Duration: ${s.duration || 6}s</div>
+            <div style="margin-top:6px"><a href="${s.link || '#'}" target="_blank" rel="noopener" style="color:#0066ff">Visit</a></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <button data-id="${s.id}" class="del-btn cta-btn" style="background:#e74c3c;color:#fff;padding:6px 12px;font-size:12px">Delete</button>
+          </div>
+        `;
+        listEl.appendChild(it);
+      });
+      
+      // Attach delete handlers
+      listEl.querySelectorAll('.del-btn').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          const id = e.target.dataset.id;
+          if (!confirm('Delete this sponsor?')) return;
+          await deleteSponsor(id);
+          renderList();
+        });
+      });
+    }
+
+    async function addSponsor() {
+      const endpoint = document.getElementById('backendEndpoint').value.trim();
+      if (!endpoint) {
+        return alert('Please provide backend endpoint URL first (your Google Apps Script Web App URL)');
+      }
+      
+      const media = document.getElementById('sMedia').value.trim();
+      const type = document.getElementById('sType').value;
+      const link = document.getElementById('sLink').value.trim();
+      const heading = document.getElementById('sHeading').value.trim();
+      const title = document.getElementById('sTitle').value.trim();
+      const duration = parseInt(document.getElementById('sDuration').value) || 6;
+      
+      if (!media) return alert('Please add a media URL');
+
+      let detected = type;
+      if (detected === 'auto') {
+        const low = media.toLowerCase();
+        if (low.endsWith('.mp4') || low.endsWith('.webm') || low.includes('youtube.com') || low.includes('vimeo')) {
+          detected = 'video';
+        } else {
+          detected = 'image';
+        }
+      }
+
+      try {
+        const formData = new URLSearchParams({
+          action: 'saveSponsor',
+          title: title,
+          heading: heading,
+          media: media,
+          type: detected,
+          link: link,
+          duration: duration
+        });
+        
+        console.log('Sending sponsor data:', Object.fromEntries(formData));
+        console.log('Endpoint:', endpoint);
+        
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: formData.toString()
+        });
+        
+        console.log('Response status:', res.status);
+        const responseText = await res.text();
+        console.log('Response text:', responseText);
+        
+        let data;
+        try {
+          data = JSON.parse(responseText);
+        } catch (parseError) {
+          console.error('Failed to parse response:', parseError);
+          alert('❌ Server response error. Check console for details.\n\nResponse: ' + responseText.substring(0, 200));
+          return;
+        }
+        
+        if (data.success) {
+          alert('✅ ' + data.message);
+          // Clear form
+          document.getElementById('sTitle').value = '';
+          document.getElementById('sHeading').value = '';
+          document.getElementById('sMedia').value = '';
+          document.getElementById('sLink').value = '';
+          document.getElementById('sDuration').value = '6';
+          renderList();
+        } else {
+          alert('❌ ' + (data.message || 'Failed to add sponsor') + '\n\nCheck browser console for details.');
+          console.error('Server error:', data);
+        }
+      } catch (e) {
+        console.error('Fetch error:', e);
+        alert('Error adding sponsor: ' + e.message + '\n\nMake sure:\n1. You created "sponsor" sheet in Google Spreadsheet\n2. You deployed the Apps Script as Web App\n3. The endpoint URL is correct');
+      }
+    }
+
+    async function deleteSponsor(id) {
+      const endpoint = document.getElementById('backendEndpoint').value.trim();
+      if (!endpoint) return;
+      
+      try {
+        const formData = new URLSearchParams({
+          action: 'deleteSponsor',
+          id: id
+        });
+        
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: formData.toString()
+        });
+        
+        const data = await res.json();
+        
+        if (data.success) {
+          alert('✅ ' + data.message);
+        } else {
+          alert('❌ ' + (data.message || 'Failed to delete sponsor'));
+        }
+      } catch (e) {
+        alert('Error deleting sponsor: ' + e.message);
+      }
+    }
+
+    addBtn.addEventListener('click', addSponsor);
+
+    saveBackendBtn.addEventListener('click', () => {
+      alert('Sponsors are now saved directly to Google Sheets when you click "Add Sponsor". No separate save step needed!');
+    });
+
+    clearLocalBtn.addEventListener('click', () => {
+      if (!confirm('This will remove the backend endpoint setting. Continue?')) return;
+      localStorage.removeItem('primepax_sponsor_endpoint');
+      document.getElementById('backendEndpoint').value = '';
+      alert('Endpoint cleared. You can re-enter it to reconnect.');
+    });
+
+    // Initial render
+    renderList();
+  </script>
+</body>
+</html>
